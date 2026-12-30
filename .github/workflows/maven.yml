@@ -1,10 +1,7 @@
-# This workflow will build a Java project with Maven, and cache/restore any dependencies to improve the workflow execution time
-# For more information see: https://help.github.com/actions/language-and-framework-guides/building-and-testing-java-with-maven
-
 name: SWT Matrix Build
-concurrency: 
-    group: ${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: true
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 on:
   push:
@@ -12,72 +9,90 @@ on:
   pull_request:
     branches: [ master ]
 
+permissions:
+  contents: read
+
 jobs:
   event_file:
-    name: "Event File"
+    name: Event File
     runs-on: ubuntu-latest
     steps:
-    - name: Upload
-      uses: actions/upload-artifact@v3
-      with:
-        name: Event File
-        path: ${{ github.event_path }}
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Event File
+          path: ${{ github.event_path }}
   build:
     runs-on: ${{ matrix.config.os }}
     strategy:
       fail-fast: false
       matrix:
         java: [ '17' ]
-        config: 
+        config:
           - { name: Linux, os: ubuntu-latest, native: gtk.linux.x86_64 }
           - { name: Windows, os: windows-latest, native: win32.win32.x86_64 }
-          - { name: MacOS, os: macos-latest, native: cocoa.macosx.x86_64 }
+          - { name: MacOS, os: macos-15-intel, native: cocoa.macosx.x86_64 }
     name: Verify ${{ matrix.config.name }} with Java-${{ matrix.java }}
     steps:
-    - name: checkout swt
-      uses: actions/checkout@v4
-      with:
-       path: 'eclipse.platform.swt'
-       fetch-depth: 0 # required for jgit timestamp provider to work
-    - name: checkout swt.binaries
-      uses: actions/checkout@v4
-      with:
-       path: eclipse.platform.swt.binaries
-       repository: 'eclipse-platform/eclipse.platform.swt.binaries'
-    - name: Install Linux requirements
-      run: sudo apt-get update -qq && sudo apt-get install -qq -y webkit2gtk-driver
-      if: ${{ matrix.config.native == 'gtk.linux.x86_64'}}
-    - name: Set up Java ${{ matrix.java }}
-      uses: actions/setup-java@v3
-      with:
-        java-version: ${{ matrix.java }}
-        distribution: 'temurin'
-        cache: maven
-    - name: Build swt.binaries fragments with Maven
-      uses: coactions/setup-xvfb@v1
-      with:
-       run: >-
-        mvn --batch-mode -Pbuild-individual-bundles -DforceContextQualifier=zzz
-        -Dcompare-version-with-baselines.skip=true -Dmaven.compiler.failOnWarning=true install
-       working-directory: eclipse.platform.swt.binaries
-    - name: Build with Maven
-      uses: coactions/setup-xvfb@v1
-      with:
-       run: >-
-        mvn --batch-mode -V -U
-        -DforkCount=1
-        -Dcompare-version-with-baselines.skip=false
-        -Dmaven.compiler.failOnWarning=true
-        --fail-at-end
-        -DskipNativeTests=false
-        -DfailIfNoTests=false
-        clean install
-       working-directory: eclipse.platform.swt
-    - name: Upload Test Results for ${{ matrix.config.name }} / Java-${{ matrix.java }}
-      if: always()
-      uses: actions/upload-artifact@v3
-      with:
-        name: test-results-${{ matrix.config.native }}-java${{ matrix.java }}
-        if-no-files-found: warn
-        path: |
-          ${{ github.workspace }}/**/target/surefire-reports/*.xml
+      - name: Checkout SWT
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: eclipse.platform.swt
+          fetch-depth: 0 # JGit timestamp provider needs the source history.
+          persist-credentials: false
+      - name: Checkout matching SWT binaries
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: eclipse.platform.swt.binaries
+          repository: eclipse-platform/eclipse.platform.swt.binaries
+          ref: 93a1b08cdacf1c18a5e861c653d8ccb3dd6e8bf3 # R4_28
+          persist-credentials: false
+      - name: Install Linux requirements
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -qq -y webkit2gtk-driver xvfb xauth
+      - name: Set up Java ${{ matrix.java }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ matrix.java }}
+          distribution: temurin
+          cache: maven
+          cache-dependency-path: |
+            eclipse.platform.swt/**/pom.xml
+            eclipse.platform.swt.binaries/**/pom.xml
+            eclipse.platform.swt/.github/ci/fork-release.sh
+      - name: Set up Maven
+        uses: stCarolas/setup-maven@12eb41b233df95d49b0c11fc1b5bc8312e5d4ce0 # v5.1
+        with:
+          maven-version: '3.9.16'
+      - name: Prepare Eclipse 4.28 inputs for both builds
+        shell: bash
+        working-directory: eclipse.platform.swt
+        run: bash .github/ci/fork-release.sh
+      - name: Build swt.binaries fragments with Maven
+        shell: bash
+        working-directory: eclipse.platform.swt.binaries
+        run: >-
+          ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+          mvn --batch-mode -Pbuild-individual-bundles -DforceContextQualifier=zzz
+          -Dcompare-version-with-baselines.skip=true -Dmaven.compiler.failOnWarning=true install
+      - name: Build with Maven
+        shell: bash
+        working-directory: eclipse.platform.swt
+        run: >-
+          ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+          mvn --batch-mode -V -U
+          -DforkCount=1
+          -Dcompare-version-with-baselines.skip=false
+          -Dmaven.compiler.failOnWarning=true
+          --fail-at-end
+          -DskipNativeTests=false
+          -DfailIfNoTests=false
+          clean install
+      - name: Upload Test Results for ${{ matrix.config.name }} / Java-${{ matrix.java }}
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.config.native }}-java${{ matrix.java }}
+          if-no-files-found: warn
+          path: |
+            ${{ github.workspace }}/**/target/surefire-reports/*.xml

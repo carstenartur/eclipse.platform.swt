@@ -25,6 +25,8 @@
   <packaging>pom</packaging>
 
   <properties>
+    <!-- Let dependency tools resolve plugin versions without the retired 4.28 parent snapshot. -->
+    <tycho.version>4.0.0</tycho.version>
     <tycho.scmUrl>scm:git:https://github.com/eclipse-platform/eclipse.platform.swt.git</tycho.scmUrl>
     <os-jvm-flags></os-jvm-flags>
 
