@@ -10,7 +10,7 @@ jobs:
   unit-test-results:
     name: Unit Test Results
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.conclusion != 'skipped'
+    if: github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.conclusion != 'cancelled'
     permissions:
       checks: write
       pull-requests: write
@@ -19,58 +19,42 @@ jobs:
       actions: read
 
     steps:
-      - name: Download and Extract Artifacts
-        env:
-          GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
-        run: |
-           mkdir -p artifacts && cd artifacts
-
-           artifacts_url=${{ github.event.workflow_run.artifacts_url }}
-
-           gh api "$artifacts_url" -q '.artifacts[] | [.name, .archive_download_url] | @tsv' | while read artifact
-           do
-             IFS=$'\t' read name url <<< "$artifact"
-             gh api $url > "$name.zip"
-             unzip -d "$name" "$name.zip"
-           done
-
+      - name: Download the triggering event
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: Event File
+          path: event
+      - name: Download SWT test reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: test-results-*-java17
+          path: artifacts
       - name: Publish Unit Test Results
-        uses: EnricoMi/publish-unit-test-result-action@v2
+        uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2.26.0
         id: test-results
         with:
           commit: ${{ github.event.workflow_run.head_sha }}
-          event_file: artifacts/Event File/event.json
+          event_file: event/event.json
           event_name: ${{ github.event.workflow_run.event }}
           files: "artifacts/**/*.xml"
-      - name: Set badge color
-        if: github.ref == 'refs/heads/master'
-        shell: bash
-        run: |
-          case ${{ fromJSON( steps.test-results.outputs.json ).conclusion }} in
-            success)
-              echo "BADGE_COLOR=31c653" >> $GITHUB_ENV
-              ;;
-            failure)
-              echo "BADGE_COLOR=800000" >> $GITHUB_ENV
-              ;;
-            neutral)
-              echo "BADGE_COLOR=696969" >> $GITHUB_ENV
-              ;;
-          esac
 
+      # Keep the badge with the fork's default-branch run. No external credentials are needed.
       - name: Create badge
-        if: github.ref == 'refs/heads/master'
-        uses: emibcn/badge-action@4209421db54c8764d8932070ffd0f81715a629bf
+        if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'master'
+        uses: emibcn/badge-action@f9150fde070fcca0c4e832437611b44838fcd325 # v2.0.4
         with:
           label: Tests
-          status: '${{ fromJSON( steps.test-results.outputs.json ).stats.tests }} tests, ${{ fromJSON( steps.test-results.outputs.json ).stats.runs }} runs: ${{ fromJSON( steps.test-results.outputs.json ).conclusion }}'
-          color: ${{ env.BADGE_COLOR }}
+          status: '${{ fromJSON(steps.test-results.outputs.json).stats.tests }} tests, ${{ fromJSON(steps.test-results.outputs.json).stats.runs }} runs: ${{ fromJSON(steps.test-results.outputs.json).conclusion }}'
+          color: ${{ fromJSON(steps.test-results.outputs.json).conclusion == 'success' && '31c653' || fromJSON(steps.test-results.outputs.json).conclusion == 'failure' && '800000' || '696969' }}
           path: badge.svg
-
-      - name: Upload badge to Gist
-        if: github.ref == 'refs/heads/master'
-        uses: andymckay/append-gist-action@1fbfbbce708a39bd45846f0955ed5521f2099c6d
+      - name: Upload badge
+        if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'master'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          token: ${{ secrets.GIST_TOKEN }}
-          gistURL: https://gist.githubusercontent.com/eclipse-releng-bot/78d110a601baa4ef777ccb472f584038
-          file: badge.svg
+          name: swt-test-badge
+          path: badge.svg
+          if-no-files-found: error
